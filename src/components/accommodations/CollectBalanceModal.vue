@@ -45,8 +45,15 @@
                 id="collect-include-deposit"
                 v-model="includeDeposit"
                 class="mt-2"
-                :label="`Incluir depósito de garantía (${money(depositAmount)})`"
+                label="Incluir depósito de garantía"
               />
+              <CInputGroup v-if="depositAvailable && includeDeposit" size="sm" class="mt-1">
+                <CInputGroupText>Depósito $</CInputGroupText>
+                <CFormInput id="collect-deposit" v-model.number="depositValue" type="number" min="0" step="1000" aria-label="Valor del depósito" />
+              </CInputGroup>
+              <small v-if="depositAvailable && includeDeposit && depositPart !== depositAmount" class="d-block text-body-secondary mt-1">
+                Calculado: {{ money(depositAmount) }}. Se cobra {{ money(depositPart) }}.
+              </small>
               <div v-if="depositPart || extraPart" class="small mt-1">Total a cobrar: <strong>{{ money(amount) }}</strong></div>
             </CCol>
           </CRow>
@@ -160,6 +167,8 @@ const hasExtra = ref(false)
 const extraConcept = ref('')
 const extraAmount = ref(0)
 const depositAmount = ref(0)
+// The deposit actually charged: the calculated one unless it is changed by hand.
+const depositValue = ref(0)
 const link = ref(null)
 const qrDataUrl = ref('')
 const creating = ref(false)
@@ -177,7 +186,9 @@ const venueId = computed(() => props.accommodation?.venue_data?.id || props.acco
 const method = computed(() => methods.value.find(m => m.id === methodId.value) || null)
 const isBold = computed(() => method.value?.method_type === 'bold')
 const depositAvailable = computed(() => !props.hasDeposit && depositAmount.value > 0)
-const depositPart = computed(() => (depositAvailable.value && includeDeposit.value ? depositAmount.value : 0))
+const depositPart = computed(() => (depositAvailable.value && includeDeposit.value
+  ? Math.max(0, Math.round(Number(depositValue.value) || 0))
+  : 0))
 const rentalPart = computed(() => (choice.value === 'balance' ? props.balance : Math.round(Number(otherAmount.value) || 0)))
 const extraPart = computed(() => (hasExtra.value ? Math.max(0, Math.round(Number(extraAmount.value) || 0)) : 0))
 const amount = computed(() => rentalPart.value + extraPart.value + depositPart.value)
@@ -374,13 +385,14 @@ watch(() => props.visible, (open) => {
     choice.value = 'balance'
     otherAmount.value = props.balance
     includeDeposit.value = depositAvailable.value
+    depositValue.value = depositAmount.value
     hasExtra.value = false
     extraConcept.value = ''
     extraAmount.value = 0
     resetResult()
   })
 })
-watch([methodId, choice, otherAmount, includeDeposit, hasExtra, extraConcept, extraAmount], resetResult)
+watch([methodId, choice, otherAmount, includeDeposit, depositValue, hasExtra, extraConcept, extraAmount], resetResult)
 
 /** Open the payment form with this collection already filled in. */
 function registerPayment() {
