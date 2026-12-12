@@ -27,9 +27,19 @@
               </CFormSelect>
               <CInputGroup v-if="choice === 'other'" size="sm" class="mt-1">
                 <CInputGroupText>$</CInputGroupText>
-                <CFormInput id="collect-amount" v-model.number="otherAmount" type="number" min="0" :max="balance" step="1000" aria-label="Monto del alquiler" />
+                <CFormInput id="collect-amount" v-model.number="otherAmount" type="number" min="0" step="1000" aria-label="Monto del alquiler" />
               </CInputGroup>
-              <small v-if="choice === 'other' && otherAmount > balance" class="text-danger">Supera el saldo ({{ money(balance) }})</small>
+              <CFormCheck id="collect-has-extra" v-model="hasExtra" class="mt-2" label="Cobrar algo adicional (transporte, decoración…)" />
+              <template v-if="hasExtra">
+                <CFormInput v-model="extraConcept" size="sm" class="mt-1" maxlength="60" placeholder="Concepto, por ejemplo: Transporte" aria-label="Concepto del cobro adicional" />
+                <CInputGroup size="sm" class="mt-1">
+                  <CInputGroupText>$</CInputGroupText>
+                  <CFormInput id="collect-extra" v-model.number="extraAmount" type="number" min="0" step="1000" aria-label="Valor adicional" />
+                </CInputGroup>
+              </template>
+              <small v-if="overBalance > 0" class="d-block text-body-secondary mt-1">
+                Incluye {{ money(overBalance) }} por encima del saldo{{ extraLabel ? ` (${extraLabel})` : '' }}.
+              </small>
               <CFormCheck
                 v-if="depositAvailable"
                 id="collect-include-deposit"
@@ -37,7 +47,7 @@
                 class="mt-2"
                 :label="`Incluir depósito de garantía (${money(depositAmount)})`"
               />
-              <div v-if="depositPart" class="small mt-1">Total a cobrar: <strong>{{ money(amount) }}</strong></div>
+              <div v-if="depositPart || extraPart" class="small mt-1">Total a cobrar: <strong>{{ money(amount) }}</strong></div>
             </CCol>
           </CRow>
 
@@ -145,6 +155,10 @@ const methodId = ref('')
 const choice = ref('balance')
 const otherAmount = ref(0)
 const includeDeposit = ref(false)
+// Extras charged with the booking (transport, decoration...), above the balance.
+const hasExtra = ref(false)
+const extraConcept = ref('')
+const extraAmount = ref(0)
 const depositAmount = ref(0)
 const link = ref(null)
 const qrDataUrl = ref('')
@@ -165,8 +179,12 @@ const isBold = computed(() => method.value?.method_type === 'bold')
 const depositAvailable = computed(() => !props.hasDeposit && depositAmount.value > 0)
 const depositPart = computed(() => (depositAvailable.value && includeDeposit.value ? depositAmount.value : 0))
 const rentalPart = computed(() => (choice.value === 'balance' ? props.balance : Math.round(Number(otherAmount.value) || 0)))
-const amount = computed(() => rentalPart.value + depositPart.value)
-const validAmount = computed(() => amount.value >= 1000 && rentalPart.value >= 0 && rentalPart.value <= props.balance)
+const extraPart = computed(() => (hasExtra.value ? Math.max(0, Math.round(Number(extraAmount.value) || 0)) : 0))
+const amount = computed(() => rentalPart.value + extraPart.value + depositPart.value)
+// What goes above the rental balance: the extra, or a typed value over the balance.
+const overBalance = computed(() => Math.max(0, rentalPart.value + extraPart.value - Math.max(0, props.balance)))
+const extraLabel = computed(() => (hasExtra.value ? extraConcept.value.trim() : ''))
+const validAmount = computed(() => amount.value >= 1000 && rentalPart.value >= 0)
 const ready = computed(() => !!method.value && (isBold.value ? !!link.value : validAmount.value))
 const imageSrc = computed(() => {
   if (!isBold.value) return method.value?.qr_image_url || ''
@@ -205,11 +223,18 @@ function buildMessage() {
   const name = String(props.accommodation?.customer_data?.fullname || '').trim().split(/\s+/)[0]
   const venue = props.accommodation?.venue_data?.name || 'la cabaña'
   const date = bookingDate()
-  const balancePart = amount.value - depositPart.value
+  const balancePart = amount.value - depositPart.value - overBalance.value
+  const extraName = extraLabel.value || 'Cobro adicional'
   const where = `tu alquiler en ${venue}${date ? ` del ${date}` : ''}`
   const hello = `¡Hola${name ? `, ${name}` : ''}! 👋`
   let intro
-  if (depositPart.value && balancePart > 0) {
+  if (overBalance.value) {
+    const items = []
+    if (balancePart > 0) items.push(`• ${balancePart < props.balance ? 'Abono al saldo' : 'Saldo'}: ${money(balancePart)}`)
+    items.push(`• ${extraName}: ${money(overBalance.value)}`)
+    if (depositPart.value) items.push(`• Depósito de garantía (se devuelve después de tu estadía): ${money(depositPart.value)}`)
+    intro = `${hello} Te comparto cómo pagar ${where}:\n${items.join('\n')}\nTotal: *${money(amount.value)}*`
+  } else if (depositPart.value && balancePart > 0) {
     intro = `${hello} Te comparto cómo pagar ${where}:\n`
       + `• ${balancePart < props.balance ? 'Abono al saldo' : 'Saldo'}: ${money(balancePart)}\n`
       + `• Depósito de garantía (se devuelve después de tu estadía): ${money(depositPart.value)}\n`
@@ -287,6 +312,7 @@ async function createLink(format) {
         amount: amount.value,
         include_deposit: depositPart.value > 0,
         deposit_amount: depositPart.value || undefined,
+        concept: overBalance.value ? extraLabel.value || undefined : undefined,
         format
       })
     })
@@ -348,10 +374,13 @@ watch(() => props.visible, (open) => {
     choice.value = 'balance'
     otherAmount.value = props.balance
     includeDeposit.value = depositAvailable.value
+    hasExtra.value = false
+    extraConcept.value = ''
+    extraAmount.value = 0
     resetResult()
   })
 })
-watch([methodId, choice, otherAmount, includeDeposit], resetResult)
+watch([methodId, choice, otherAmount, includeDeposit, hasExtra, extraConcept, extraAmount], resetResult)
 
 /** Open the payment form with this collection already filled in. */
 function registerPayment() {
