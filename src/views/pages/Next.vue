@@ -67,6 +67,15 @@
               >
                 <CIcon :icon="contractMark(item).icon" size="sm" />
               </router-link>
+              <router-link
+                v-if="item.commission_agent_data"
+                :to="{ path: '/business/accommodations/' + item.id, query: { tab: 'comisiones' } }"
+                :class="['contract-mark', 'agent-mark', { 'agent-mark--alone': !item.customer_data }]"
+                :title="`Comisionista: ${item.commission_agent_data.name || ''}`"
+                :aria-label="`Comisionista: ${item.commission_agent_data.name || ''}`"
+              >
+                <CIcon icon="cilBriefcase" size="sm" />
+              </router-link>
               <CCardBody class="p-3">
                 <div class="row g-2">
                   <div class="col-12 col-md-2 d-flex flex-row flex-md-column align-items-center align-items-md-start gap-2 mb-2 mb-md-0">
@@ -547,6 +556,9 @@ watch(accommodations, async () => {
 .contract-mark--signed { background: var(--cui-success); }
 .contract-mark--pending { background: var(--cui-warning); }
 .contract-mark--none { background: var(--cui-secondary); }
+/* Sold by a commission agent: next to the contract mark. */
+.agent-mark { right: 24px; background: var(--cui-info); }
+.agent-mark--alone { right: -10px; }
 
 .event-card:hover {
   transform: translateY(-3px);

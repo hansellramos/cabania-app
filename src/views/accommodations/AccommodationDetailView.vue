@@ -124,6 +124,25 @@
                   <p>{{ formatDate(accommodation.date) }}</p>
                 </CCol>
               </CRow>
+              <CRow v-if="accommodation.commission_agent_data" class="mt-3">
+                <CCol :md="6">
+                  <h6 class="text-muted">Comisionista</h6>
+                  <p>
+                    <CIcon :icon="cilPeople" class="text-info me-1" />
+                    <a
+                      v-if="commissionsOn"
+                      href="?tab=comisiones"
+                      class="text-decoration-none"
+                      title="Ver la comisión"
+                      @click.prevent="activeTab = 4"
+                    >{{ accommodation.commission_agent_data.name || 'Comisionista' }}</a>
+                    <span v-else>{{ accommodation.commission_agent_data.name || 'Comisionista' }}</span>
+                    <small v-if="accommodation.commission_agent_data.provider_name" class="text-body-secondary">
+                      ({{ accommodation.commission_agent_data.provider_name }})
+                    </small>
+                  </p>
+                </CCol>
+              </CRow>
               <CRow class="mt-3">
                 <CCol :md="6">
                   <h6 class="text-muted">Check In</h6>
@@ -904,6 +923,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useUrlState, urlField, urlRef, urlTab } from '@/composables/useUrlState'
+import { cilPeople } from '@coreui/icons'
 import { useRoute, useRouter } from 'vue-router'
 import { CIcon } from '@coreui/icons-vue'
 import { CNav, CNavItem, CNavLink, CTabContent, CTabPane } from '@coreui/vue'

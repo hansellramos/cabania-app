@@ -214,7 +214,12 @@ async function fetchAgentsForVenue(venueId) {
 }
 
 function onVenueSelected(venue) {
+  // The picker also announces the booking's own venue when it loads: that is not
+  // a change, so the plan, prices and agent of the booking stay.
+  const same = !!venue?.id && selectedVenue.value?.id === venue.id
+  const loaded = !selectedVenue.value && venue?.id && venue.id === form.value.venue
   selectedVenue.value = venue
+  if (same) return
   if (venue?.id) {
     fetchPlansForVenue(venue.id)
     fetchAgentsForVenue(venue.id)
@@ -222,10 +227,19 @@ function onVenueSelected(venue) {
     availablePlans.value = []
     venueAgents.value = []
   }
+  if (loaded) return
   form.value.plan_id = ''
   form.value.calculated_price = null
   form.value.agreed_price = null
   form.value.commission_agent_id = ''
+}
+
+/** Plan price for these people (same rules as calculatePrice). */
+function planTotal(plan, adults, children) {
+  const free = plan.free_children_qty || 0
+  const chargeableChildren = free > 0 ? Math.max(0, children - free) : children
+  return Math.max(adults, plan.min_guests || 1) * (parseFloat(plan.adult_price) || 0)
+    + chargeableChildren * (parseFloat(plan.child_price) || 0)
 }
 
 function calculatePrice() {
@@ -275,11 +289,17 @@ function calculatePrice() {
 
 // Recalculate price reactively when adults, children, or plan change
 watch(
-  () => [form.value.adults, form.value.children, form.value.plan_id],
-  () => {
-    if (selectedPlan.value) {
-      calculatePrice()
-    }
+  () => [form.value.adults, form.value.children, form.value.plan_id, form.value.id],
+  (now, before) => {
+    if (!selectedPlan.value) return
+    calculatePrice()
+    // More (or fewer) people on the same booking and plan: the agreed price moves
+    // by what the plan adds, keeping any discount that was given.
+    const agreed = form.value.agreed_price
+    if (!before || before[2] !== now[2] || before[3] !== now[3] || agreed === null || agreed === '' || agreed === undefined) return
+    const delta = planTotal(selectedPlan.value, Number(now[0]) || 0, Number(now[1]) || 0)
+      - planTotal(selectedPlan.value, Number(before[0]) || 0, Number(before[1]) || 0)
+    if (delta) form.value.agreed_price = Math.max(0, Number(agreed) + delta)
   }
 )
 

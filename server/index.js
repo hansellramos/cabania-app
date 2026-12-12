@@ -1868,6 +1868,12 @@ async function startServer() {
         select: { accommodation_id: true, status: true }
       }) : [];
       const contractStatus = Object.fromEntries(contracts.map(c => [c.accommodation_id, c.status]));
+      // The commission agent who sold it, for the mark on the cards.
+      const agentIds = [...new Set(accommodations.map(a => a.commission_agent_id).filter(Boolean))];
+      const agents = agentIds.length ? await prisma.commission_agents.findMany({
+        where: { id: { in: agentIds } }, select: { id: true, name: true }
+      }) : [];
+      const agentName = Object.fromEntries(agents.map(g => [g.id, g.name]));
 
       // Enrich accommodations with related data
       const enriched = accommodations.map(a => {
@@ -1879,7 +1885,8 @@ async function startServer() {
           customer_data: a.customer ? customersMap[a.customer] : null,
           total_paid: totalPaid,
           pending_balance: agreedPrice - totalPaid,
-          contract_status: contractStatus[a.id] || null
+          contract_status: contractStatus[a.id] || null,
+          commission_agent_data: a.commission_agent_id ? { id: a.commission_agent_id, name: agentName[a.commission_agent_id] || null } : null
         };
       });
 
@@ -1982,7 +1989,14 @@ async function startServer() {
         }
       }
 
-      res.json({ ...accommodation, venue_data, customer_data });
+      const agent = accommodation.commission_agent_id
+        ? await prisma.commission_agents.findUnique({
+          where: { id: accommodation.commission_agent_id },
+          select: { id: true, name: true, provider: { select: { name: true } } }
+        })
+        : null;
+      const commission_agent_data = agent ? { id: agent.id, name: agent.name, provider_name: agent.provider?.name || null } : null;
+      res.json({ ...accommodation, venue_data, customer_data, commission_agent_data });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -2304,6 +2318,7 @@ async function startServer() {
         if (before && (before.venue !== updated.venue || before.plan_id !== updated.plan_id)) {
           await airbudget.emitBookingIncomes(tx, updated.id);
         }
+        await refreshPendingCommission(tx, updated);
         return updated;
       });
       res.json(accommodation);
@@ -6653,6 +6668,29 @@ Para la referencia, busca el numero de factura, tiquete, o comprobante (NO el CU
       orderBy: { sort_order: 'asc' }
     });
     return commissionFromRules(rules, { adults, agreedPrice });
+  }
+
+  /**
+   * A commission not paid yet follows the booking: when people or the price
+   * change, it is recalculated with the agent's rules. Paid ones stay as they are.
+   */
+  async function refreshPendingCommission(db, booking) {
+    if (!booking.commission_agent_id || !booking.plan_id) return null;
+    const pending = await db.commission_payments.findFirst({
+      where: { agent_id: booking.commission_agent_id, accommodation_id: booking.id, status: 'pending' }
+    });
+    if (!pending) return null;
+    const plan = await db.venue_plans.findUnique({ where: { id: booking.plan_id }, select: { plan_type: true } });
+    if (!plan) return null;
+    const adults = booking.adults || 0;
+    const agreedPrice = Number(booking.agreed_price ?? booking.calculated_price ?? 0);
+    if (pending.adults === adults && Number(pending.agreed_price) === agreedPrice) return null;
+    const calc = await computeCommission({ agentId: pending.agent_id, planType: plan.plan_type, adults, agreedPrice }, db);
+    if (calc.no_rules) return null;
+    return db.commission_payments.update({
+      where: { id: pending.id },
+      data: { adults, agreed_price: agreedPrice, calculated_amount: calc.total, breakdown: calc.breakdown, updated_at: new Date() }
+    });
   }
 
   /** Same as computeCommission with the rules already loaded (sorted by sort_order). */
@@ -12193,9 +12231,9 @@ REGLAS:
       const depositAmount = deposit?.amount || 0;
       const amount = req.body?.amount != null ? Math.round(Number(req.body.amount)) : balance + depositAmount;
       if (!(amount >= 1000)) return res.status(400).json({ error: 'El monto a cobrar debe ser de al menos $1.000' });
-      if (amount > balance + depositAmount) {
-        return res.status(400).json({ error: `El monto supera lo pendiente (${money(balance + depositAmount)})` });
-      }
+      // Above the balance is allowed: extras such as transport are charged with the booking.
+      const extra = Math.max(0, amount - depositAmount - Math.max(0, balance));
+      const concept = String(req.body?.concept || '').replace(/\s+/g, ' ').trim().slice(0, 60);
       if (depositAmount && amount <= depositAmount) {
         return res.status(400).json({ error: 'Con Bold, el cobro con depósito debe incluir también parte del saldo' });
       }
@@ -12216,8 +12254,13 @@ REGLAS:
         const venue = await prisma.venues.findUnique({ where: { id: acc.venue }, select: { name: true } });
         const hours = Number(process.env.BOLD_LINK_EXPIRATION_HOURS) || 48;
         const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
-        const what = amount - depositAmount < balance ? 'Abono' : 'Saldo';
-        const description = `${what}${depositAmount ? ' y depósito' : ''} alquiler ${venue?.name || ''} ${formatBookingDate(acc.date)}`.trim();
+        const rental = amount - depositAmount - extra;
+        const what = [
+          rental > 0 ? (rental < balance ? 'Abono' : 'Saldo') : null,
+          depositAmount ? 'depósito' : null,
+          extra ? (concept || 'cobro adicional') : null
+        ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' y $1');
+        const description = `${what.charAt(0).toUpperCase()}${what.slice(1)} · alquiler ${venue?.name || ''} ${formatBookingDate(acc.date)}`.trim().slice(0, 100);
         const created = await bold.createPaymentLink({ amount, description, expiresAt });
         link = await prisma.bold_payment_links.create({
           data: {

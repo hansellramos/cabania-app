@@ -1089,6 +1089,12 @@ function createAgentTools(deps) {
         const capacityError = checkCapacity(plan, (data.adults ?? booking.adults ?? 0) + (data.children ?? booking.children ?? 0));
         if (capacityError) return { error: capacityError };
         data.calculated_price = planPrice(plan, data.adults ?? booking.adults ?? 0, data.children ?? booking.children ?? 0);
+        // The agreed price moves by what the plan adds or removes, keeping any discount.
+        const before = booking.calculated_price != null ? Number(booking.calculated_price) : null;
+        if (args.agreed_price === undefined && booking.agreed_price != null && before != null && data.calculated_price !== before) {
+          data.agreed_price = Math.max(0, Number(booking.agreed_price) + data.calculated_price - before);
+          changed.push('precio');
+        }
       }
       if (args.agreed_price !== undefined) {
         const price = positive(args.agreed_price);
