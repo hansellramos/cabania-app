@@ -356,6 +356,7 @@ model venues {
   venue_plans          venue_plans[]
   payment_methods      venue_payment_methods[]
   signs                venue_signs[]
+  date_blocks          venue_date_blocks[]
 }
 
 model sessions {
@@ -1516,4 +1517,19 @@ model venue_sign_scans {
   link       venue_sign_links? @relation(fields: [link_id], references: [id], onDelete: Cascade)
 
   @@index([sign_id, scanned_at])
+}
+
+// Days the venue is closed (maintenance, private use...): private to the team,
+// they make the days unavailable everywhere. Both dates are included.
+model venue_date_blocks {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  venue_id    String   @db.Uuid
+  start_date  DateTime @db.Date
+  end_date    DateTime @db.Date
+  description String   @db.VarChar(200)
+  created_by  String?  @db.VarChar(255)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  venue       venues   @relation(fields: [venue_id], references: [id], onDelete: Cascade)
+
+  @@index([venue_id, end_date])
 }

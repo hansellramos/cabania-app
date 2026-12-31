@@ -45,7 +45,8 @@ export async function createAccommodation(data) {
     if (response.status === 401) {
       throw new Error('No autorizado. Inicia sesión para continuar.');
     }
-    throw new Error('Error al crear alojamiento');
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || 'Error al crear alojamiento');
   }
   return response.json();
 }
@@ -61,7 +62,8 @@ export async function updateAccommodation(id, data) {
     if (response.status === 401) {
       throw new Error('No autorizado. Inicia sesión para continuar.');
     }
-    throw new Error('Error al actualizar alojamiento');
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || 'Error al actualizar alojamiento');
   }
   return response.json();
 }

@@ -55,6 +55,20 @@
       </div>
       
       <div class="event-column">
+        <router-link
+          v-for="block in blocksByDay[date] || []"
+          :key="block.id"
+          :to="{ path: '/business/venues/' + block.venue_id, query: { tab: 'bloqueos' } }"
+          class="blocked-card d-flex align-items-center gap-3 mb-3 p-3 text-reset text-decoration-none"
+          title="Fechas bloqueadas: nadie puede reservar estos días"
+        >
+          <CIcon icon="cilBan" size="lg" class="text-danger flex-shrink-0" />
+          <div class="flex-grow-1">
+            <div class="fw-semibold">{{ block.venue_data?.name || 'Cabaña' }} · Bloqueada</div>
+            <div class="small text-body-secondary">{{ block.description }}</div>
+          </div>
+          <span class="badge border border-danger text-danger text-nowrap">{{ blockRange(block) }}</span>
+        </router-link>
         <div v-for="item in groupedItems" :key="item.id" class="event-item mb-3">
           <div class="d-flex align-items-center">
             <CCard class="event-card w-100">
@@ -206,9 +220,41 @@ const fetchAccommodations = async () => {
         time: item.time ? item.time.split('T')[1]?.substring(0, 5) : null
       }))
     }
+    await fetchDateBlocks()
   } catch (error) {
     console.error('Error fetching accommodations:', error)
   }
+}
+
+// Blocked dates (maintenance...) of the venues shown, under the day they start
+// (or today, when they already started).
+const dateBlocks = ref([])
+const fetchDateBlocks = async () => {
+  const venueIds = (selectedVenues.value.length ? selectedVenues.value : allVenues.value).map(v => v.id)
+  if (!venueIds.length) { dateBlocks.value = []; return }
+  try {
+    const response = await fetch(`/api/date-blocks?from_date=${todayIso()}&venue_ids=${venueIds.join(',')}`, { credentials: 'include' })
+    dateBlocks.value = response.ok ? await response.json() : []
+  } catch (error) {
+    console.error('Error fetching date blocks:', error)
+  }
+}
+const blocksByDay = computed(() => {
+  if (customerSearch.value.trim()) return {}
+  const today = todayIso()
+  const byDay = {}
+  for (const block of dateBlocks.value) {
+    const day = block.start_date < today ? today : block.start_date
+    ;(byDay[day] ||= []).push(block)
+  }
+  return byDay
+})
+const blockRange = (block) => {
+  const short = (iso) => {
+    const [y, m, d] = iso.split('-').map(Number)
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  }
+  return block.start_date === block.end_date ? short(block.start_date) : `${short(block.start_date)} → ${short(block.end_date)}`
 }
 
 const fetchWeatherForAccommodations = async () => {
@@ -356,7 +402,9 @@ const groupedAccommodations = computed(() => {
   Object.keys(grouped).forEach(date => {
     grouped[date].sort((a, b) => (a.time || '').localeCompare(b.time || ''))
   })
-  return grouped
+  // Days that only have a blocked range show up too.
+  Object.keys(blocksByDay.value).forEach(date => { grouped[date] ||= [] })
+  return Object.fromEntries(Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b)))
 })
 
 const formatDate = (dateStr) => {
@@ -559,6 +607,14 @@ watch(accommodations, async () => {
 /* Sold by a commission agent: next to the contract mark. */
 .agent-mark { right: 24px; background: var(--cui-info); }
 .agent-mark--alone { right: -10px; }
+
+/* Blocked dates: nobody can book those days. */
+.blocked-card {
+  border: 1px dashed var(--cui-danger);
+  border-radius: var(--cui-border-radius);
+  background: rgba(var(--cui-danger-rgb), 0.06);
+}
+.blocked-card:hover { background: rgba(var(--cui-danger-rgb), 0.1); }
 
 .event-card:hover {
   transform: translateY(-3px);

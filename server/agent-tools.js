@@ -374,6 +374,8 @@ const asFunctions = (defs) => defs.map(t => ({
 /** Read-only tools for the in-app assistant (it cannot change data yet). */
 const ASSISTANT_TOOLS = DEFINITIONS.filter(t => !t.write && t.name !== 'get_context');
 
+const { blockedBookings } = require('./services/dateBlocks');
+
 function createAgentTools(deps) {
   const {
     prisma, hasPermission, hasOwnOnly, getAccessibleVenueIds, getAgentAccommodationIds,
@@ -536,6 +538,13 @@ function createAgentTools(deps) {
         select: { venue: true, date: true }
       });
       const taken = new Set(booked.map(b => `${b.venue}|${isoDay(b.date)}`));
+      // Blocked days (maintenance...) are taken too; the reason stays private.
+      for (const block of await blockedBookings(prisma, venues.map(v => v.id))) {
+        const last = new Date(block.date.getTime() + block.duration * 1000);
+        for (const d of dates) {
+          if (d >= isoDay(block.date) && d <= isoDay(last)) taken.add(`${block.venue}|${d}`);
+        }
+      }
       return {
         venues: venues.map(v => ({
           venue: v.name,

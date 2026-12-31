@@ -17,6 +17,7 @@ const whatsappClient = require('./services/whatsappClient');
 const metaWhatsApp = require('./services/metaWhatsApp');
 const metaInstagram = require('./services/metaInstagram');
 const bold = require('./services/bold');
+const dateBlocks = require('./services/dateBlocks');
 const analytics = require('./lib/analytics');
 const { cleanPhone, cleanInstagram, contactChannelFields, contactDocumentFields, DOCUMENT_TYPES } = require('./lib/contactFields');
 
@@ -1013,9 +1014,10 @@ async function startServer() {
       const totalGuests = numAdults + numChildren;
 
       // Check overlapping accommodations
-      const existingAccommodations = await prisma.accommodations.findMany({
-        where: { venue: venueId, cancelled_at: null }
-      });
+      const existingAccommodations = [
+        ...await prisma.accommodations.findMany({ where: { venue: venueId, cancelled_at: null } }),
+        ...await dateBlocks.blockedBookings(prisma, venueId)
+      ];
 
       let isAvailable = true;
       for (const acc of existingAccommodations) {
@@ -2047,6 +2049,10 @@ async function startServer() {
         }
       }
 
+      // Blocked days (maintenance, own use...) cannot be booked, not even by hand.
+      const block = await dateBlocks.findBlockOverlap(prisma, data.venue, data.date, data.duration);
+      if (block) return res.status(409).json({ error: dateBlocks.blockedMessage(block), blocked: true });
+
       const accommodation = await prisma.accommodations.create({ data });
       trackBookingCreated(accommodation, data.commission_agent_id && !commission_agent_id ? 'reseller' : 'direct', userId);
       res.json(accommodation);
@@ -2309,6 +2315,19 @@ async function startServer() {
       // Only admins (not :own-only users) can change commission_agent_id
       if (!hasOwnOnly(req.userPermissions, 'accommodations:edit')) {
         data.commission_agent_id = commission_agent_id || null;
+      }
+
+      // Moving a booking onto blocked days is not allowed; other edits of a booking
+      // that was already there when the days got blocked are.
+      const current = await prisma.accommodations.findUnique({ where: { id: req.params.id }, select: { venue: true, date: true, duration: true } });
+      const moved = current && data.date && (
+        current.venue !== data.venue ||
+        new Date(current.date).getTime() !== data.date.getTime() ||
+        (parseFloat(current.duration) || null) !== data.duration
+      );
+      if (moved) {
+        const block = await dateBlocks.findBlockOverlap(prisma, data.venue, data.date, data.duration);
+        if (block) return res.status(409).json({ error: dateBlocks.blockedMessage(block), blocked: true });
       }
 
       const accommodation = await prisma.$transaction(async (tx) => {
@@ -4275,12 +4294,10 @@ async function startServer() {
     // Check for existing accommodations in the date range for each venue
     
     // Get all accommodations for these venues
-    const existingAccommodations = await prisma.accommodations.findMany({
-      where: {
-        venue: { in: venueIds },
-        cancelled_at: null
-      }
-    });
+    const existingAccommodations = [
+      ...await prisma.accommodations.findMany({ where: { venue: { in: venueIds }, cancelled_at: null } }),
+      ...await dateBlocks.blockedBookings(prisma, venueIds)
+    ];
     
     // Calculate accommodation end dates and check for overlaps
     const busyVenueIds = new Set();
@@ -6648,7 +6665,11 @@ Para la referencia, busca el numero de factura, tiquete, o comprobante (NO el CU
     const day = (d) => new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
     const from = day(checkIn);
     const to = day(checkOut || checkIn);
-    const bookings = await prisma.accommodations.findMany({ where: { venue: venueId, cancelled_at: null } });
+    // Blocked days (maintenance...) count as taken, like a booking.
+    const bookings = [
+      ...await prisma.accommodations.findMany({ where: { venue: venueId, cancelled_at: null } }),
+      ...await dateBlocks.blockedBookings(prisma, venueId)
+    ];
     const conflict = bookings.find(acc => {
       if (!acc.date) return false;
       const start = new Date(acc.date);
@@ -7143,6 +7164,14 @@ Para la referencia, busca el numero de factura, tiquete, o comprobante (NO el CU
         return res.status(400).json({ error: 'Esta cotización ya fue convertida' });
       }
       
+      if (estimate.venue_id && estimate.check_in) {
+        const checkIn = new Date(estimate.check_in);
+        const checkOut = estimate.check_out ? new Date(estimate.check_out) : checkIn;
+        const seconds = Math.max(43200, Math.floor((checkOut - checkIn) / 1000));
+        const block = await dateBlocks.findBlockOverlap(prisma, estimate.venue_id, checkIn, seconds);
+        if (block) return res.status(409).json({ error: dateBlocks.blockedMessage(block), blocked: true });
+      }
+
       const accommodation = await convertEstimateToAccommodation(estimate);
       trackBookingCreated(accommodation, 'quote', userId);
       analytics.track('quote_converted', {
@@ -12686,9 +12715,10 @@ REGLAS:
           const childrenAssumed = args.children === undefined || args.children === null;
 
           // Check for existing accommodations
-          const existingAccommodations = await prisma.accommodations.findMany({
-            where: { venue: venue_id, cancelled_at: null }
-          });
+          const existingAccommodations = [
+            ...await prisma.accommodations.findMany({ where: { venue: venue_id, cancelled_at: null } }),
+            ...await dateBlocks.blockedBookings(prisma, venue_id)
+          ];
           const overlaps = (from, to) => existingAccommodations.some(acc => {
             if (!acc.date) return false;
             const accDate = new Date(acc.date);
@@ -17191,6 +17221,8 @@ Responde con JSON EXACTAMENTE en este formato:
   }
 
   // Printed signs with a QR: CRUD under /api/venues/:id/signs and the public /q/:code redirect.
+  dateBlocks.registerDateBlockRoutes(app, { prisma, isAuthenticated, hasPermission, getAccessibleVenueIds });
+
   require('./services/venueSigns').registerVenueSignRoutes(app, {
     prisma, isAuthenticated, hasPermission, getAccessibleVenueIds, analytics, appBaseUrl, llmService, logAICall
   });

@@ -67,6 +67,11 @@
                   Avisos y QR
                 </CNavLink>
               </CNavItem>
+              <CNavItem>
+                <CNavLink href="javascript:void(0)" :active="activeTab === 4" @click="activeTab = 4">
+                  Fechas bloqueadas
+                </CNavLink>
+              </CNavItem>
             </CNav>
 
             <CTabContent>
@@ -180,6 +185,11 @@
               <CTabPane :visible="activeTab === 3">
                 <VenueSigns v-if="activeTab === 3" :venue-id="venue.id" />
               </CTabPane>
+
+              <!-- Tab Fechas bloqueadas -->
+              <CTabPane :visible="activeTab === 4">
+                <VenueDateBlocks v-if="activeTab === 4" :venue-id="venue.id" />
+              </CTabPane>
             </CTabContent>
           </template>
           <template v-else>
@@ -199,6 +209,7 @@ import { CRow, CCol, CCard, CCardHeader, CCardBody, CButton, CSpinner, CBadge, C
 import { CIcon } from '@coreui/icons-vue'
 import { getVenueById, deleteVenue } from '@/services/venueService'
 import VenueSigns from '@/components/venues/VenueSigns.vue'
+import VenueDateBlocks from '@/components/venues/VenueDateBlocks.vue'
 import { useModules } from '@/composables/useModules'
 import { publicVenueUrl, copyText } from '@/utils/contactLinks'
 import { useBreadcrumbStore } from '@/stores/breadcrumb.js'
@@ -216,7 +227,7 @@ const mapContainer = ref(null)
 const token = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN
 const activeTab = ref(0)
 // The open tab lives in the URL (?tab=ubicacion), so it can be linked and survives a reload.
-useUrlState([urlTab(activeTab, ['informacion', 'ubicacion', 'galeria', 'avisos'])])
+useUrlState([urlTab(activeTab, ['informacion', 'ubicacion', 'galeria', 'avisos', 'bloqueos'])])
 const mapInitialized = ref(false)
 
 const instagramUrl = computed(() => {

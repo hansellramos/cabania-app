@@ -6,6 +6,7 @@
           <strong>{{ isEdit ? 'Editar' : 'Crear' }} Hospedaje</strong>
         </CCardHeader>
         <CCardBody>
+          <CAlert v-if="saveError" color="danger" class="py-2" dismissible @close="saveError = ''">{{ saveError }}</CAlert>
           <AccommodationForm
             v-model="form"
             :isEdit="isEdit"
@@ -28,6 +29,7 @@ const route = useRoute()
 const router = useRouter()
 let form = ref({ venue: '', date: '', time: '', duration: '', customer: '', adults: 0, children: 0, plan_id: '', calculated_price: null, agreed_price: null })
 const isEdit = computed(() => !!route.params.id)
+const saveError = ref('')
 
 function formatDateForInput(dateStr) {
   if (!dateStr) return ''
@@ -77,8 +79,16 @@ onMounted(async () => {
 })
 
 async function handleSubmit(data) {
-  if (isEdit.value) await updateAccommodation(route.params.id, data)
-  else await createAccommodation(data)
+  saveError.value = ''
+  try {
+    if (isEdit.value) await updateAccommodation(route.params.id, data)
+    else await createAccommodation(data)
+  } catch (err) {
+    // E.g. the venue has those days blocked.
+    saveError.value = err.message
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
   router.push('/business/accommodations')
 }
 
